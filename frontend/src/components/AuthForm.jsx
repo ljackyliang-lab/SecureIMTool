@@ -1,0 +1,153 @@
+import { useState } from 'react';
+
+function AuthForm() {
+  const [isLogin, setIsLogin] = useState(true);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [totpSecret, setTotpSecret] = useState(''); // 新增：用來儲存註冊成功回傳的 TOTP 密鑰
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
+    const endpoint = isLogin ? '/api/auth/login' : '/api/auth/register';
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ username, password }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        if (!isLogin) {
+          // 註冊成功，顯示 TOTP 密鑰畫面
+          setMessage('Registration successful!');
+          setTotpSecret(data.otpSecret);
+        } else {
+          // 登入成功
+          setMessage(`Success: ${data.message}`);
+        }
+      } else {
+        setMessage(`Error: ${data.message}`);
+      }
+    } catch (err) {
+      console.error(err);
+      setMessage('Network error. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 當使用者確認已經保存好 TOTP 密鑰後，切換回登入畫面
+  const handleConfirmTotp = () => {
+    setTotpSecret('');
+    setIsLogin(true);
+    setPassword('');
+    setMessage('Please login with your new account.');
+  };
+
+  // 如果有 TOTP 密鑰，顯示密鑰畫面
+  if (totpSecret) {
+    return (
+      <div className="w-full max-w-md mx-auto mt-10">
+        <div className="bg-white shadow-md rounded px-8 pt-6 pb-8 mb-4 border border-green-200">
+          <h2 className="text-2xl font-bold mb-4 text-center text-green-600">
+            Registration Successful!
+          </h2>
+          <div className="mb-6 p-4 bg-yellow-50 border-l-4 border-yellow-400 text-yellow-800">
+            <p className="font-bold mb-2">Important: Save your TOTP Secret</p>
+            <p className="text-sm mb-4">
+              Please save the following secret key.
+            </p>
+            <div className="bg-white p-3 rounded border text-center font-mono text-lg tracking-widest break-all">
+              {totpSecret}
+            </div>
+          </div>
+          <button
+            onClick={handleConfirmTotp}
+            className="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline transition-colors"
+          >
+            I have saved the secret key
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-md mx-auto mt-10">
+      <form onSubmit={handleSubmit} className="bg-white shadow-md rounded px-8 pt-6 pb-8 mb-4 border border-gray-200">
+        <h2 className="text-2xl font-bold mb-6 text-center text-gray-800">
+          {isLogin ? 'Login' : 'Register'}
+        </h2>
+        
+        <div className="mb-4">
+          <label className="block text-gray-700 text-sm font-bold mb-2" htmlFor="username">
+            Username
+          </label>
+          <input
+            className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-400"
+            id="username"
+            type="text"
+            placeholder="Username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+          />
+        </div>
+        
+        <div className="mb-6">
+          <label className="block text-gray-700 text-sm font-bold mb-2" htmlFor="password">
+            Password
+          </label>
+          <input
+            className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 mb-3 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-400"
+            id="password"
+            type="password"
+            placeholder="******************"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </div>
+
+        {message && (
+          <div className={`mb-4 text-sm font-bold ${message.includes('Error') ? 'text-red-500' : 'text-green-500'}`}>
+            {message}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between">
+          <button
+            className={`bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline transition-colors ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}
+            type="submit"
+            disabled={loading}
+          >
+            {loading ? 'Processing...' : (isLogin ? 'Sign In' : 'Sign Up')}
+          </button>
+          
+          <button
+            type="button"
+            onClick={() => {
+              setIsLogin(!isLogin);
+              setMessage('');
+            }}
+            className="inline-block align-baseline font-bold text-sm text-blue-500 hover:text-blue-800"
+          >
+            {isLogin ? 'Need an account?' : 'Already have one?'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export default AuthForm;
