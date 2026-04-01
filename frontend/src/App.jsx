@@ -1,12 +1,17 @@
 import { useState, useEffect } from 'react'
 import AuthForm from './components/AuthForm'
+import ChatLayout from './components/ChatLayout'
 
 function App() {
   const [backendStatus, setBackendStatus] = useState('Loading...')
   const [dbStatus, setDbStatus] = useState('Loading...')
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
 
   useEffect(() => {
-    fetch('/api/status')
+    // 檢查後端狀態
+    fetch('/api/status', {
+      credentials: 'omit' // 狀態檢查不需要帶 cookie
+    })
       .then((res) => res.json())
       .then((data) => {
         setBackendStatus(data.message)
@@ -17,8 +22,27 @@ function App() {
         setBackendStatus('Failed to connect to backend')
         setDbStatus('Failed to connect')
       })
+
+    // 檢查登入狀態 (這裡暫時寫死，後續可接 checkAuth API)
+    // 實際應用中可以在這裡打 API 確認 jwt cookie 是否有效
   }, [])
 
+  const handleLoginSuccess = () => {
+    setIsLoggedIn(true);
+  };
+
+  const handleLogout = () => {
+    setIsLoggedIn(false);
+    // 可呼叫後端 logout API 清除 cookie
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(console.error);
+  };
+
+  // 如果已登入，顯示聊天介面
+  if (isLoggedIn) {
+    return <ChatLayout onLogout={handleLogout} />
+  }
+
+  // 否則顯示登入/註冊畫面
   return (
     <div className="p-8 max-w-4xl mx-auto">
       <h1 className="text-3xl font-bold mb-6 text-center text-blue-600">Secure IM Tool</h1>
@@ -35,7 +59,7 @@ function App() {
       <hr className="my-8" />
 
       {/* 登入與註冊表單元件 */}
-      <AuthForm />
+      <AuthForm onLoginSuccess={handleLoginSuccess} />
 
     </div>
   )

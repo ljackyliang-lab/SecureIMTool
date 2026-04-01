@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-function AuthForm() {
+function AuthForm({ onLoginSuccess }) {
   const [isLogin, setIsLogin] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -41,6 +41,9 @@ function AuthForm() {
         } else {
           // 登入成功
           setMessage(`Success: ${data.message}`);
+          if (onLoginSuccess) {
+            onLoginSuccess(data); // 通知父元件登入成功
+          }
         }
       } else {
         setMessage(`Error: ${data.message}`);

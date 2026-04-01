@@ -1,0 +1,230 @@
+import { useState } from 'react';
+
+// 假資料
+const MOCK_FRIENDS = [
+  { id: '1', username: 'Alice', status: 'online' },
+  { id: '2', username: 'Bob', status: 'offline' },
+  { id: '3', username: 'Charlie', status: 'online' },
+];
+
+const MOCK_MESSAGES = [
+  { id: '1', sender: 'Alice', content: 'Hey, how are you?', time: '10:00 AM' },
+  { id: '2', sender: 'me', content: 'I am good! Thanks.', time: '10:02 AM' },
+  { id: '3', sender: 'Alice', content: 'What are you up to today?', time: '10:05 AM' },
+];
+
+const MOCK_REQUESTS = [
+  { id: 'req1', from: 'David', to: 'me', status: 'pending', type: 'incoming' },
+  { id: 'req2', from: 'me', to: 'Eve', status: 'pending', type: 'outgoing' },
+];
+
+function ChatLayout({ onLogout }) {
+  const [activeFriend, setActiveFriend] = useState(null);
+  const [showAddFriend, setShowAddFriend] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState('chats'); // 'chats' or 'requests'
+
+  return (
+    <div className="flex h-screen bg-gray-100 overflow-hidden">
+      
+      {/* 左側邊欄 */}
+      <div className="w-80 bg-white border-r border-gray-200 flex flex-col">
+        {/* 標頭 & 用戶資訊 */}
+        <div className="p-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
+          <div className="font-bold text-lg text-gray-800">My Chat</div>
+          <button 
+            onClick={onLogout}
+            className="text-sm text-red-500 hover:text-red-700"
+          >
+            Logout
+          </button>
+        </div>
+
+        {/* 搜尋列 & 加好友按鈕 */}
+        <div className="p-3 border-b border-gray-200 flex space-x-2">
+          <input 
+            type="text" 
+            placeholder="Search friends..." 
+            className="flex-1 px-3 py-1.5 bg-gray-100 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+          />
+          <button 
+            onClick={() => setShowAddFriend(true)}
+            className="bg-blue-500 text-white p-1.5 rounded-md hover:bg-blue-600 transition-colors"
+            title="Add Friend"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
+            </svg>
+          </button>
+        </div>
+
+        {/* 頁籤切換 (聊天 / 請求) */}
+        <div className="flex text-sm border-b border-gray-200">
+          <button 
+            className={`flex-1 py-2 text-center ${activeTab === 'chats' ? 'border-b-2 border-blue-500 font-semibold text-blue-600' : 'text-gray-500 hover:bg-gray-50'}`}
+            onClick={() => setActiveTab('chats')}
+          >
+            Chats
+          </button>
+          <button 
+            className={`flex-1 py-2 text-center ${activeTab === 'requests' ? 'border-b-2 border-blue-500 font-semibold text-blue-600' : 'text-gray-500 hover:bg-gray-50'}`}
+            onClick={() => setActiveTab('requests')}
+          >
+            Requests <span className="ml-1 bg-red-500 text-white text-xs px-1.5 rounded-full">1</span>
+          </button>
+        </div>
+
+        {/* 列表內容區 */}
+        <div className="flex-1 overflow-y-auto">
+          {activeTab === 'chats' && (
+            <ul className="divide-y divide-gray-100">
+              {MOCK_FRIENDS.map(friend => (
+                <li 
+                  key={friend.id} 
+                  className={`p-3 hover:bg-gray-50 cursor-pointer transition-colors flex items-center ${activeFriend?.id === friend.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''}`}
+                  onClick={() => setActiveFriend(friend)}
+                >
+                  <div className="relative">
+                    <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold">
+                      {friend.username.charAt(0).toUpperCase()}
+                    </div>
+                    <span className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full ${friend.status === 'online' ? 'bg-green-500' : 'bg-gray-400'}`}></span>
+                  </div>
+                  <div className="ml-3">
+                    <p className="font-medium text-gray-800">{friend.username}</p>
+                    <p className="text-xs text-gray-500 truncate">Last message snippet...</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {activeTab === 'requests' && (
+            <div className="p-2 space-y-3">
+              <div>
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2 px-2">Incoming</h4>
+                {MOCK_REQUESTS.filter(r => r.type === 'incoming').map(req => (
+                  <div key={req.id} className="bg-white border rounded-md p-3 mb-2 shadow-sm">
+                    <p className="text-sm font-medium text-gray-800 mb-2">{req.from} wants to be friends</p>
+                    <div className="flex space-x-2">
+                      <button className="flex-1 bg-blue-500 hover:bg-blue-600 text-white text-xs py-1.5 rounded transition-colors">Accept</button>
+                      <button className="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs py-1.5 rounded transition-colors">Decline</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div>
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2 px-2 mt-4">Outgoing</h4>
+                {MOCK_REQUESTS.filter(r => r.type === 'outgoing').map(req => (
+                  <div key={req.id} className="bg-white border rounded-md p-3 mb-2 flex justify-between items-center shadow-sm">
+                    <p className="text-sm text-gray-700">To: <span className="font-medium">{req.to}</span></p>
+                    <button className="text-xs text-red-500 hover:text-red-700 font-medium">Cancel</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 右側聊天對話區 */}
+      <div className="flex-1 flex flex-col bg-white">
+        {activeFriend ? (
+          <>
+            {/* 對話框標頭 */}
+            <div className="h-16 border-b border-gray-200 flex items-center px-6 bg-white">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold">
+                {activeFriend.username.charAt(0).toUpperCase()}
+              </div>
+              <div className="ml-3">
+                <h2 className="font-semibold text-gray-800">{activeFriend.username}</h2>
+                <p className="text-xs text-gray-500">{activeFriend.status === 'online' ? 'Online' : 'Offline'}</p>
+              </div>
+            </div>
+
+            {/* 訊息列表區 */}
+            <div className="flex-1 p-6 overflow-y-auto bg-gray-50">
+              <div className="space-y-4">
+                {MOCK_MESSAGES.map(msg => (
+                  <div key={msg.id} className={`flex ${msg.sender === 'me' ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-xs lg:max-w-md px-4 py-2 rounded-2xl ${msg.sender === 'me' ? 'bg-blue-500 text-white rounded-br-none' : 'bg-white border border-gray-200 text-gray-800 rounded-bl-none shadow-sm'}`}>
+                      <p className="text-sm">{msg.content}</p>
+                      <p className={`text-[10px] mt-1 text-right ${msg.sender === 'me' ? 'text-blue-100' : 'text-gray-400'}`}>
+                        {msg.time}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 輸入區 */}
+            <div className="p-4 border-t border-gray-200 bg-white">
+              <div className="flex items-center space-x-2">
+                <button className="p-2 text-gray-400 hover:text-gray-600 transition-colors">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+                  </svg>
+                </button>
+                <input 
+                  type="text" 
+                  placeholder="Type a message..." 
+                  className="flex-1 bg-gray-100 border-transparent focus:bg-white focus:border-blue-400 focus:ring-0 rounded-full px-4 py-2 text-sm transition-colors"
+                />
+                <button className="p-2 bg-blue-500 text-white rounded-full hover:bg-blue-600 transition-colors">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-1" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          /* 空白狀態 */
+          <div className="flex-1 flex flex-col items-center justify-center bg-gray-50 text-gray-400">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-20 w-20 mb-4 opacity-20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+            </svg>
+            <p className="text-lg font-medium">Select a chat to start messaging</p>
+          </div>
+        )}
+      </div>
+
+      {/* 加入好友 Modal */}
+      {showAddFriend && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl shadow-xl w-96 overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
+              <h3 className="font-bold text-lg text-gray-800">Add Friend</h3>
+              <button 
+                onClick={() => setShowAddFriend(false)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="p-6">
+              <p className="text-sm text-gray-600 mb-4">Enter a username to send a friend request.</p>
+              <div className="flex space-x-2">
+                <input 
+                  type="text" 
+                  placeholder="Username" 
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="flex-1 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+                <button className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm transition-colors">
+                  Send
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ChatLayout;
