@@ -37,9 +37,10 @@ userSchema.pre('save', async function(next) {
     // 產生 salt 並進行 hash
     const salt = await bcrypt.genSalt(10);
     this.passwordHash = await bcrypt.hash(this.passwordHash, salt);
-    next();
+    // Mongoose 5.x+ 如果回傳 Promise，就不需要呼叫 next()
+    // 我們已經用 async/await 了，所以把 next() 拿掉，避免版本衝突問題
   } catch (error) {
-    next(error);
+    throw error;
   }
 });
 

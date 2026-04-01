@@ -4,6 +4,7 @@ function AuthForm() {
   const [isLogin, setIsLogin] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState(''); // 新增 TOTP 輸入狀態
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [totpSecret, setTotpSecret] = useState(''); // 新增：用來儲存註冊成功回傳的 TOTP 密鑰
@@ -14,6 +15,12 @@ function AuthForm() {
     setMessage('');
 
     const endpoint = isLogin ? '/api/auth/login' : '/api/auth/register';
+    
+    // 根據是登入還是註冊，準備不同的請求資料
+    const payload = { username, password };
+    if (isLogin) {
+      payload.totpCode = totpCode;
+    }
 
     try {
       const response = await fetch(endpoint, {
@@ -21,7 +28,7 @@ function AuthForm() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(payload),
       });
 
       const data = await response.json();
@@ -51,7 +58,8 @@ function AuthForm() {
     setTotpSecret('');
     setIsLogin(true);
     setPassword('');
-    setMessage('Please login with your new account.');
+    setTotpCode(''); // 清空 TOTP 輸入框
+    setMessage('Please login with your new account and OTP code.');
   };
 
   // 如果有 TOTP 密鑰，顯示密鑰畫面
@@ -109,7 +117,7 @@ function AuthForm() {
             Password
           </label>
           <input
-            className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 mb-3 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-400"
+            className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-400"
             id="password"
             type="password"
             placeholder="******************"
@@ -118,6 +126,27 @@ function AuthForm() {
             required
           />
         </div>
+
+        {/* 只有在登入模式時才顯示 TOTP 欄位 */}
+        {isLogin && (
+          <div className="mb-6">
+            <label className="block text-gray-700 text-sm font-bold mb-2" htmlFor="totpCode">
+              OTP Code (TOTP)
+            </label>
+            <input
+              className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:ring-2 focus:ring-blue-400"
+              id="totpCode"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength="6"
+              placeholder="123456"
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              required
+            />
+          </div>
+        )}
 
         {message && (
           <div className={`mb-4 text-sm font-bold ${message.includes('Error') ? 'text-red-500' : 'text-green-500'}`}>
