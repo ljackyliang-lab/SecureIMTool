@@ -5,10 +5,20 @@ const mongoose = require('mongoose');
 const speakeasy = require('speakeasy');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
+const http = require('http');
+const { Server } = require('socket.io');
 
 dotenv.config();
 
 const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: 'http://localhost:5173',
+    credentials: true
+  }
+}); //attach socket io to http server
+
 const PORT = process.env.PORT || 3001;
 
 // Middleware
@@ -18,6 +28,52 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(cookieParser()); // parse Cookie to json
+
+// --- Socket.io Setup ---
+const onlineUsers = new Map(); // userId -> socketId
+
+io.use((socket, next) => {
+  // 從 socket headers 中讀取 cookie
+  const cookieHeader = socket.request.headers.cookie;
+  if (!cookieHeader) return next(new Error('Authentication error'));
+
+  // 簡單解析 jwt cookie
+  const tokenMatch = cookieHeader.match(/jwt=([^;]+)/);
+  const token = tokenMatch ? tokenMatch[1] : null;
+
+  if (!token) return next(new Error('Authentication error'));
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    socket.user = decoded; // { userId, username, ... }
+    next();
+  } catch (err) {
+    next(new Error('Authentication error'));
+  }
+}); //verify user jwt token before connection
+
+io.on('connection', (socket) => {
+  console.log(`User connected: ${socket.user.username} (${socket.id})`);
+  
+  // 記錄上線使用者
+  onlineUsers.set(socket.user.userId, socket.id);
+  
+  // 廣播上線狀態給其他人
+  io.emit('userStatusChange', { userId: socket.user.userId, status: 'online' });
+
+  socket.on('disconnect', () => {
+    console.log(`User disconnected: ${socket.user.username}`);
+    onlineUsers.delete(socket.user.userId);
+    io.emit('userStatusChange', { userId: socket.user.userId, status: 'offline' });
+  });
+});
+
+// 將 io 和 onlineUsers 附加到 req，方便在 API route 中使用
+app.use((req, res, next) => {
+  req.io = io;
+  req.onlineUsers = onlineUsers;
+  next();
+});
 
 // Database Connection
 let dbStatus = 'Disconnected';
@@ -250,6 +306,16 @@ app.post('/api/friends/request', protect, async (req, res) => {
 
     await friendship.save();
 
+    // 通知接收方有新的好友邀請
+    const recipientSocketId = req.onlineUsers.get(recipient._id.toString());
+    if (recipientSocketId) {
+      req.io.to(recipientSocketId).emit('newFriendRequest', {
+        id: friendship._id,
+        from: req.user.username,
+        status: 'pending'
+      });
+    }
+
     res.status(201).json({ message: 'Friend request sent successfully', friendship });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -330,6 +396,17 @@ app.post('/api/friends/respond', protect, async (req, res) => {
       }
       friendship.status = 'accepted';
       await friendship.save();
+
+      // 通知發送方：請求已被接受 (並讓對方重新抓取好友列表)
+      const requesterSocketId = req.onlineUsers.get(friendship.requester.toString());
+      if (requesterSocketId) {
+        req.io.to(requesterSocketId).emit('friendRequestAccepted', {
+          requestId: friendship._id,
+          recipientId: friendship.recipient,
+          recipientUsername: req.user.username // 接收方的名字
+        });
+      }
+
       return res.status(200).json({ message: 'Friend request accepted' });
     } 
     
@@ -340,6 +417,17 @@ app.post('/api/friends/respond', protect, async (req, res) => {
         return res.status(403).json({ message: 'Not authorized' });
       }
       await Friendship.findByIdAndDelete(requestId);
+
+      // 視情況通知另一方 (被拒絕或取消)
+      const otherPartyId = friendship.requester.toString() === userId ? friendship.recipient.toString() : friendship.requester.toString();
+      const otherSocketId = req.onlineUsers.get(otherPartyId);
+      if (otherSocketId) {
+        req.io.to(otherSocketId).emit('friendRequestRemoved', {
+          requestId: friendship._id,
+          action: action
+        });
+      }
+
       return res.status(200).json({ message: `Friend request ${action}d` });
     }
 
@@ -381,6 +469,6 @@ app.get('/api/examples', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+server.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);
 });

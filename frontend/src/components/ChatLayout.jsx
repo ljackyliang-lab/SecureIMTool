@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { io } from 'socket.io-client';
 import { ensureIdentityKeys } from '../utils/crypto';
 
 // 假資料 (只保留訊息的，好友和請求改用真實 API)
@@ -88,6 +89,51 @@ function ChatLayout({ currentUser, onLogout }) {
       console.error('Failed to respond to request:', err);
     }
   };
+
+  // WebSocket Connection
+  useEffect(() => {
+    // 建立 Socket.io 連線 (會自動帶上 HttpOnly Cookie 進行認證)
+    const socket = io('http://localhost:3001', {
+      withCredentials: true
+    });
+
+    socket.on('connect', () => {
+      console.log('Socket connected:', socket.id);
+    });
+
+    socket.on('connect_error', (err) => {
+      console.error('Socket connection error:', err.message);
+    });
+
+    // --- 監聽好友系統即時事件 ---
+    
+    // 收到新的好友請求
+    socket.on('newFriendRequest', (data) => {
+      console.log('New friend request received:', data);
+      // 重新拉取最新的請求列表
+      fetchRequests();
+    });
+
+    // 請求被對方接受
+    socket.on('friendRequestAccepted', (data) => {
+      console.log('Friend request accepted by:', data.recipientUsername);
+      // 重新拉取請求列表與好友列表
+      fetchRequests();
+      fetchFriends();
+    });
+
+    // 請求被對方拒絕或取消
+    socket.on('friendRequestRemoved', (data) => {
+      console.log('Friend request removed:', data.action);
+      // 重新拉取最新的請求列表
+      fetchRequests();
+    });
+
+    // 元件卸載時斷開連線
+    return () => {
+      socket.disconnect();
+    };
+  }, []); // 只需要在組件掛載時執行一次
 
   // 當成功進入聊天介面後，確保本地金鑰存在並上傳公鑰
   useEffect(() => {
