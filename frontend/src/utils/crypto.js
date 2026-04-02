@@ -47,3 +47,18 @@ export const ensureIdentityKeys = async (username) => {
   
   return { keypairData, isNew: true };
 };
+
+// 產生數位簽章：使用 Identity Private Key 對給定的訊息 (字串) 進行簽章
+export const signMessage = async (messageHex, privateKeyHex) => {
+  const sodium = await initSodium();
+  
+  // 將 Hex 字串轉換回 Uint8Array
+  const messageBytes = sodium.from_hex(messageHex);
+  const privateKeyBytes = sodium.from_hex(privateKeyHex);
+  
+  // 產生簽章 (回傳 Uint8Array)
+  const signatureBytes = sodium.crypto_sign_detached(messageBytes, privateKeyBytes);
+  
+  // 轉成 Hex 字串方便傳輸
+  return sodium.to_hex(signatureBytes);
+};

@@ -246,10 +246,10 @@ app.get('/api/auth/profile', protect, (req, res) => {
 // 更新使用者的 Identity Public Key 與 DH Public Key
 app.post('/api/auth/update-public-key', protect, async (req, res) => {
   try {
-    const { identityPublicKey, dhPublicKey } = req.body;
+    const { identityPublicKey, dhPublicKeyPayload } = req.body;
     
-    if (!identityPublicKey || !dhPublicKey) {
-      return res.status(400).json({ message: 'Both Identity and DH public keys are required' });
+    if (!identityPublicKey || !dhPublicKeyPayload || !dhPublicKeyPayload.publicKey || !dhPublicKeyPayload.signature) {
+      return res.status(400).json({ message: 'Both Identity public key and DH public key payload (with signature) are required' });
     }
 
     const user = await User.findById(req.user.userId);
@@ -258,7 +258,10 @@ app.post('/api/auth/update-public-key', protect, async (req, res) => {
     }
 
     user.identityPublicKey = identityPublicKey;
-    user.dhPublicKey = dhPublicKey;
+    user.dhPublicKey = {
+      publicKey: dhPublicKeyPayload.publicKey,
+      signature: dhPublicKeyPayload.signature
+    };
     await user.save();
 
     res.status(200).json({ message: 'Public keys updated successfully' });

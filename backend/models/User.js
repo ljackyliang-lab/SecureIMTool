@@ -26,8 +26,8 @@ const userSchema = new mongoose.Schema({
   },
   // DH Key Exchange 使用的公鑰 (通常是 X25519)
   dhPublicKey: {
-    type: String,
-    default: '' // 預設為空字串，登入或註冊後由前端產生並上傳
+    publicKey: { type: String, default: '' },
+    signature: { type: String, default: '' } // 使用 identityPrivateKey 對 publicKey 進行的數位簽章
   }
 }, { timestamps: true }); // 自動產生 createdAt 和 updatedAt
 

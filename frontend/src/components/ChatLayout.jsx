@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
-import { ensureIdentityKeys } from '../utils/crypto';
+import { ensureIdentityKeys, signMessage } from '../utils/crypto';
 
 // 假資料 (只保留訊息的，好友和請求改用真實 API)
 const MOCK_MESSAGES = [
@@ -164,13 +164,22 @@ function ChatLayout({ currentUser, onLogout }) {
         console.log('Initializing and uploading keys for:', currentUser.username);
         const { keypairData } = await ensureIdentityKeys(currentUser.username);
         
+        // 使用 Identity Private Key 對 DH Public Key 進行數位簽章
+        const dhPublicKeySignature = await signMessage(
+          keypairData.dhPublicKey,
+          keypairData.identityPrivateKey
+        );
+        
         const updateRes = await fetch('/api/auth/update-public-key', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({ 
             identityPublicKey: keypairData.identityPublicKey,
-            dhPublicKey: keypairData.dhPublicKey
+            dhPublicKeyPayload: {
+              publicKey: keypairData.dhPublicKey,
+              signature: dhPublicKeySignature
+            }
           })
         });
 
