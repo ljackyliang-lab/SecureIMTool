@@ -23,22 +23,25 @@ const userSchema = new mongoose.Schema({
   identityPublicKey: { 
     type: String, 
     default: '' // 暫時給預設值，待後續實作 E2EE 時再修改
+  },
+  // DH Key Exchange 使用的公鑰 (通常是 X25519)
+  dhPublicKey: {
+    type: String,
+    default: '' // 預設為空字串，登入或註冊後由前端產生並上傳
   }
 }, { timestamps: true }); // 自動產生 createdAt 和 updatedAt
 
 // 在儲存到資料庫前，將密碼進行 hash 處理
-userSchema.pre('save', async function(next) {
+userSchema.pre('save', async function() {
   // 如果密碼沒有被修改，就跳過 hash 處理
   if (!this.isModified('passwordHash')) {
-    return next();
+    return;
   }
 
   try {
     // 產生 salt 並進行 hash
     const salt = await bcrypt.genSalt(10);
     this.passwordHash = await bcrypt.hash(this.passwordHash, salt);
-    // Mongoose 5.x+ 如果回傳 Promise，就不需要呼叫 next()
-    // 我們已經用 async/await 了，所以把 next() 拿掉，避免版本衝突問題
   } catch (error) {
     throw error;
   }

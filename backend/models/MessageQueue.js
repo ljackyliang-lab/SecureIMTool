@@ -1,12 +1,6 @@
 const mongoose = require('mongoose');
 
 const messageQueueSchema = new mongoose.Schema({
-  // 專題要求 (R9)：防重放攻擊的 Unique ID (由前端產生) [cite: 76]
-  messageId: { 
-    type: String, 
-    required: true, 
-    unique: true 
-  },
   sender: { 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'User', 

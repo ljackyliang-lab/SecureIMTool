@@ -7,6 +7,8 @@ function App() {
   const [dbStatus, setDbStatus] = useState('Loading...')
   const [isLoggedIn, setIsLoggedIn] = useState(false)
 
+  const [currentUser, setCurrentUser] = useState(null);
+
   useEffect(() => {
     // 檢查後端狀態
     fetch('/api/status', {
@@ -27,19 +29,21 @@ function App() {
     // 實際應用中可以在這裡打 API 確認 jwt cookie 是否有效
   }, [])
 
-  const handleLoginSuccess = () => {
+  const handleLoginSuccess = (userData) => {
+    setCurrentUser(userData);
     setIsLoggedIn(true);
   };
 
   const handleLogout = () => {
     setIsLoggedIn(false);
+    setCurrentUser(null);
     // 可呼叫後端 logout API 清除 cookie
     fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(console.error);
   };
 
   // 如果已登入，顯示聊天介面
-  if (isLoggedIn) {
-    return <ChatLayout onLogout={handleLogout} />
+  if (isLoggedIn && currentUser) {
+    return <ChatLayout currentUser={currentUser} onLogout={handleLogout} />
   }
 
   // 否則顯示登入/註冊畫面

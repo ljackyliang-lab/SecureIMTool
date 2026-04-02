@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ensureIdentityKeys } from '../utils/crypto';
 
 function AuthForm({ onLoginSuccess }) {
   const [isLogin, setIsLogin] = useState(true);
@@ -38,11 +39,22 @@ function AuthForm({ onLoginSuccess }) {
           // 註冊成功，顯示 TOTP 密鑰畫面
           setMessage('Registration successful!');
           setTotpSecret(data.otpSecret);
+          
+          // 在註冊時，預先生成好公鑰，但先不上傳 (因為註冊 API 還沒有返回 JWT，後續要上傳會 401)
+          try {
+            await ensureIdentityKeys(data.username);
+          } catch (cryptoErr) {
+            console.error('Error generating keys during registration:', cryptoErr);
+          }
+          
         } else {
           // 登入成功
           setMessage(`Success: ${data.message}`);
+          
           if (onLoginSuccess) {
-            onLoginSuccess(data); // 通知父元件登入成功
+            // 延遲上傳公鑰：我們將登入成功的 userData 傳遞給上層，
+            // 讓 ChatLayout 在確定 Cookie 生效並渲染後再去處理公鑰上傳
+            onLoginSuccess(data);
           }
         }
       } else {

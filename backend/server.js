@@ -182,6 +182,30 @@ app.get('/api/auth/profile', protect, (req, res) => {
   });
 });
 
+// 更新使用者的 Identity Public Key 與 DH Public Key
+app.post('/api/auth/update-public-key', protect, async (req, res) => {
+  try {
+    const { identityPublicKey, dhPublicKey } = req.body;
+    
+    if (!identityPublicKey || !dhPublicKey) {
+      return res.status(400).json({ message: 'Both Identity and DH public keys are required' });
+    }
+
+    const user = await User.findById(req.user.userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    user.identityPublicKey = identityPublicKey;
+    user.dhPublicKey = dhPublicKey;
+    await user.save();
+
+    res.status(200).json({ message: 'Public keys updated successfully' });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 // --- Example Database Routes ---
 
 // 1. Create a new example (Create)

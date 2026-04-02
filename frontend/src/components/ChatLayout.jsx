@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { ensureIdentityKeys } from '../utils/crypto';
 
 // 假資料
 const MOCK_FRIENDS = [
@@ -18,11 +19,44 @@ const MOCK_REQUESTS = [
   { id: 'req2', from: 'me', to: 'Eve', status: 'pending', type: 'outgoing' },
 ];
 
-function ChatLayout({ onLogout }) {
+function ChatLayout({ currentUser, onLogout }) {
   const [activeFriend, setActiveFriend] = useState(null);
   const [showAddFriend, setShowAddFriend] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('chats'); // 'chats' or 'requests'
+
+  // 當成功進入聊天介面後，確保本地金鑰存在並上傳公鑰
+  useEffect(() => {
+    const initAndUploadKeys = async () => {
+      try {
+        if (!currentUser?.username) return;
+        
+        console.log('Initializing and uploading keys for:', currentUser.username);
+        const { keypairData } = await ensureIdentityKeys(currentUser.username);
+        
+        const updateRes = await fetch('/api/auth/update-public-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ 
+            identityPublicKey: keypairData.identityPublicKey,
+            dhPublicKey: keypairData.dhPublicKey
+          })
+        });
+
+        if (!updateRes.ok) {
+          const updateData = await updateRes.json();
+          console.error('Failed to upload secure keys:', updateData.message);
+        } else {
+          console.log('Successfully uploaded public keys to server.');
+        }
+      } catch (err) {
+        console.error('Error during key initialization or upload:', err);
+      }
+    };
+
+    initAndUploadKeys();
+  }, [currentUser]);
 
   return (
     <div className="flex h-screen bg-gray-100 overflow-hidden">
