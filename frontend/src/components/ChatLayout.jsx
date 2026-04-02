@@ -1,22 +1,11 @@
 import { useState, useEffect } from 'react';
 import { ensureIdentityKeys } from '../utils/crypto';
 
-// 假資料
-const MOCK_FRIENDS = [
-  { id: '1', username: 'Alice', status: 'online' },
-  { id: '2', username: 'Bob', status: 'offline' },
-  { id: '3', username: 'Charlie', status: 'online' },
-];
-
+// 假資料 (只保留訊息的，好友和請求改用真實 API)
 const MOCK_MESSAGES = [
   { id: '1', sender: 'Alice', content: 'Hey, how are you?', time: '10:00 AM' },
   { id: '2', sender: 'me', content: 'I am good! Thanks.', time: '10:02 AM' },
   { id: '3', sender: 'Alice', content: 'What are you up to today?', time: '10:05 AM' },
-];
-
-const MOCK_REQUESTS = [
-  { id: 'req1', from: 'David', to: 'me', status: 'pending', type: 'incoming' },
-  { id: 'req2', from: 'me', to: 'Eve', status: 'pending', type: 'outgoing' },
 ];
 
 function ChatLayout({ currentUser, onLogout }) {
@@ -24,6 +13,81 @@ function ChatLayout({ currentUser, onLogout }) {
   const [showAddFriend, setShowAddFriend] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('chats'); // 'chats' or 'requests'
+  
+  // 真實資料狀態
+  const [friends, setFriends] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [addFriendMessage, setAddFriendMessage] = useState('');
+
+  // 載入好友列表
+  const fetchFriends = async () => {
+    try {
+      const res = await fetch('/api/friends', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setFriends(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch friends:', err);
+    }
+  };
+
+  // 載入請求列表
+  const fetchRequests = async () => {
+    try {
+      const res = await fetch('/api/friends/requests', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setRequests(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch requests:', err);
+    }
+  };
+
+  // 發送好友請求
+  const handleSendRequest = async () => {
+    if (!searchQuery.trim()) return;
+    setAddFriendMessage('');
+    try {
+      const res = await fetch('/api/friends/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ username: searchQuery })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAddFriendMessage('Request sent successfully!');
+        setSearchQuery('');
+        fetchRequests(); // 刷新請求列表
+      } else {
+        setAddFriendMessage(`Error: ${data.message}`);
+      }
+    } catch (err) {
+      setAddFriendMessage('Network error');
+    }
+  };
+
+  // 回應請求 (accept / decline / cancel)
+  const handleRespondRequest = async (requestId, action) => {
+    try {
+      const res = await fetch('/api/friends/respond', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ requestId, action })
+      });
+      if (res.ok) {
+        fetchRequests(); // 刷新請求列表
+        if (action === 'accept') {
+          fetchFriends(); // 刷新好友列表
+        }
+      }
+    } catch (err) {
+      console.error('Failed to respond to request:', err);
+    }
+  };
 
   // 當成功進入聊天介面後，確保本地金鑰存在並上傳公鑰
   useEffect(() => {
@@ -50,6 +114,10 @@ function ChatLayout({ currentUser, onLogout }) {
         } else {
           console.log('Successfully uploaded public keys to server.');
         }
+
+        // 金鑰處理完後，載入好友與請求資料
+        fetchFriends();
+        fetchRequests();
       } catch (err) {
         console.error('Error during key initialization or upload:', err);
       }
@@ -112,7 +180,8 @@ function ChatLayout({ currentUser, onLogout }) {
         <div className="flex-1 overflow-y-auto">
           {activeTab === 'chats' && (
             <ul className="divide-y divide-gray-100">
-              {MOCK_FRIENDS.map(friend => (
+              {friends.length === 0 && <p className="p-4 text-center text-gray-500 text-sm">No friends yet. Add some!</p>}
+              {friends.map(friend => (
                 <li 
                   key={friend.id} 
                   className={`p-3 hover:bg-gray-50 cursor-pointer transition-colors flex items-center ${activeFriend?.id === friend.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''}`}
@@ -137,22 +206,24 @@ function ChatLayout({ currentUser, onLogout }) {
             <div className="p-2 space-y-3">
               <div>
                 <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2 px-2">Incoming</h4>
-                {MOCK_REQUESTS.filter(r => r.type === 'incoming').map(req => (
+                {requests.filter(r => r.type === 'incoming').length === 0 && <p className="px-2 text-xs text-gray-400">No incoming requests</p>}
+                {requests.filter(r => r.type === 'incoming').map(req => (
                   <div key={req.id} className="bg-white border rounded-md p-3 mb-2 shadow-sm">
                     <p className="text-sm font-medium text-gray-800 mb-2">{req.from} wants to be friends</p>
                     <div className="flex space-x-2">
-                      <button className="flex-1 bg-blue-500 hover:bg-blue-600 text-white text-xs py-1.5 rounded transition-colors">Accept</button>
-                      <button className="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs py-1.5 rounded transition-colors">Decline</button>
+                      <button onClick={() => handleRespondRequest(req.id, 'accept')} className="flex-1 bg-blue-500 hover:bg-blue-600 text-white text-xs py-1.5 rounded transition-colors">Accept</button>
+                      <button onClick={() => handleRespondRequest(req.id, 'decline')} className="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs py-1.5 rounded transition-colors">Decline</button>
                     </div>
                   </div>
                 ))}
               </div>
               <div>
                 <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2 px-2 mt-4">Outgoing</h4>
-                {MOCK_REQUESTS.filter(r => r.type === 'outgoing').map(req => (
+                {requests.filter(r => r.type === 'outgoing').length === 0 && <p className="px-2 text-xs text-gray-400">No outgoing requests</p>}
+                {requests.filter(r => r.type === 'outgoing').map(req => (
                   <div key={req.id} className="bg-white border rounded-md p-3 mb-2 flex justify-between items-center shadow-sm">
                     <p className="text-sm text-gray-700">To: <span className="font-medium">{req.to}</span></p>
-                    <button className="text-xs text-red-500 hover:text-red-700 font-medium">Cancel</button>
+                    <button onClick={() => handleRespondRequest(req.id, 'cancel')} className="text-xs text-red-500 hover:text-red-700 font-medium">Cancel</button>
                   </div>
                 ))}
               </div>
@@ -241,6 +312,11 @@ function ChatLayout({ currentUser, onLogout }) {
             </div>
             <div className="p-6">
               <p className="text-sm text-gray-600 mb-4">Enter a username to send a friend request.</p>
+              {addFriendMessage && (
+                <p className={`text-sm mb-3 ${addFriendMessage.includes('Error') ? 'text-red-500' : 'text-green-500'}`}>
+                  {addFriendMessage}
+                </p>
+              )}
               <div className="flex space-x-2">
                 <input 
                   type="text" 
@@ -249,7 +325,10 @@ function ChatLayout({ currentUser, onLogout }) {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="flex-1 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 />
-                <button className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm transition-colors">
+                <button 
+                  onClick={handleSendRequest}
+                  className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm transition-colors"
+                >
                   Send
                 </button>
               </div>

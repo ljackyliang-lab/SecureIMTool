@@ -34,6 +34,7 @@ mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/test')
 // Mongoose Models
 const Example = require('./models/Example');
 const User = require('./models/User');
+const Friendship = require('./models/Friendship');
 
 // Basic Route
 app.get('/', (req, res) => {
@@ -201,6 +202,148 @@ app.post('/api/auth/update-public-key', protect, async (req, res) => {
     await user.save();
 
     res.status(200).json({ message: 'Public keys updated successfully' });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// --- Friends API Routes ---
+
+// 發送好友請求
+app.post('/api/friends/request', protect, async (req, res) => {
+  try {
+    const { username } = req.body;
+    const requesterId = req.user.userId;
+
+    if (!username) {
+      return res.status(400).json({ message: 'Username is required' });
+    }
+
+    if (username === req.user.username) {
+      return res.status(400).json({ message: 'You cannot add yourself as a friend' });
+    }
+
+    // 尋找目標用戶
+    const recipient = await User.findOne({ username });
+    if (!recipient) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // 檢查是否已經有關係紀錄
+    const existingFriendship = await Friendship.findOne({
+      $or: [
+        { requester: requesterId, recipient: recipient._id },
+        { requester: recipient._id, recipient: requesterId }
+      ]
+    });
+
+    if (existingFriendship) {
+      return res.status(400).json({ message: `Friendship status is already: ${existingFriendship.status}` });
+    }
+
+    // 建立請求
+    const friendship = new Friendship({
+      requester: requesterId,
+      recipient: recipient._id,
+      status: 'pending'
+    });
+
+    await friendship.save();
+
+    res.status(201).json({ message: 'Friend request sent successfully', friendship });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 取得好友列表 (僅限 accepted)
+app.get('/api/friends', protect, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    const friendships = await Friendship.find({
+      $or: [{ requester: userId }, { recipient: userId }],
+      status: 'accepted'
+    }).populate('requester recipient', 'username identityPublicKey dhPublicKey');
+
+    // 整理成對前端友善的格式
+    const friends = friendships.map(f => {
+      const isRequester = f.requester._id.toString() === userId;
+      const friend = isRequester ? f.recipient : f.requester;
+      return {
+        id: friend._id,
+        username: friend.username,
+        identityPublicKey: friend.identityPublicKey,
+        dhPublicKey: friend.dhPublicKey,
+        status: 'offline' // 這裡可以之後接 WebSocket
+      };
+    });
+
+    res.status(200).json(friends);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 取得待處理的請求 (incoming & outgoing)
+app.get('/api/friends/requests', protect, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    const pendingRequests = await Friendship.find({
+      $or: [{ requester: userId }, { recipient: userId }],
+      status: 'pending'
+    }).populate('requester recipient', 'username');
+
+    const requests = pendingRequests.map(f => {
+      const isIncoming = f.recipient._id.toString() === userId;
+      return {
+        id: f._id, // 這是 Friendship 的 _id
+        from: f.requester.username,
+        to: f.recipient.username,
+        status: f.status,
+        type: isIncoming ? 'incoming' : 'outgoing'
+      };
+    });
+
+    res.status(200).json(requests);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 回應好友請求 (accept / decline / cancel)
+app.post('/api/friends/respond', protect, async (req, res) => {
+  try {
+    const { requestId, action } = req.body;
+    const userId = req.user.userId;
+
+    const friendship = await Friendship.findById(requestId);
+    if (!friendship) {
+      return res.status(404).json({ message: 'Request not found' });
+    }
+
+    if (action === 'accept') {
+      // 只有接收方可以接受
+      if (friendship.recipient.toString() !== userId) {
+        return res.status(403).json({ message: 'Not authorized to accept this request' });
+      }
+      friendship.status = 'accepted';
+      await friendship.save();
+      return res.status(200).json({ message: 'Friend request accepted' });
+    } 
+    
+    if (action === 'decline' || action === 'cancel') {
+      // 拒絕或取消，直接刪除紀錄方便未來再加
+      // 只有相關當事人可以操作
+      if (friendship.recipient.toString() !== userId && friendship.requester.toString() !== userId) {
+        return res.status(403).json({ message: 'Not authorized' });
+      }
+      await Friendship.findByIdAndDelete(requestId);
+      return res.status(200).json({ message: `Friend request ${action}d` });
+    }
+
+    res.status(400).json({ message: 'Invalid action' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
