@@ -58,12 +58,16 @@ io.on('connection', (socket) => {
   // 記錄上線使用者
   onlineUsers.set(socket.user.userId, socket.id);
   
+  // 當新使用者連線時，回傳當前所有在線的 userId 陣列給他
+  socket.emit('onlineUsersList', Array.from(onlineUsers.keys()));
+
   // 廣播上線狀態給其他人
-  io.emit('userStatusChange', { userId: socket.user.userId, status: 'online' });
+  socket.broadcast.emit('userStatusChange', { userId: socket.user.userId, status: 'online' });
 
   socket.on('disconnect', () => {
     console.log(`User disconnected: ${socket.user.username}`);
     onlineUsers.delete(socket.user.userId);
+    // 廣播離線狀態給其他人
     io.emit('userStatusChange', { userId: socket.user.userId, status: 'offline' });
   });
 });

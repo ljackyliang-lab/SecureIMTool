@@ -19,6 +19,7 @@ function ChatLayout({ currentUser, onLogout }) {
   const [friends, setFriends] = useState([]);
   const [requests, setRequests] = useState([]);
   const [addFriendMessage, setAddFriendMessage] = useState('');
+  const [onlineUsers, setOnlineUsers] = useState(new Set()); // 新增追蹤在線用戶的狀態
 
   // 載入好友列表
   const fetchFriends = async () => {
@@ -125,8 +126,27 @@ function ChatLayout({ currentUser, onLogout }) {
     // 請求被對方拒絕或取消
     socket.on('friendRequestRemoved', (data) => {
       console.log('Friend request removed:', data.action);
-      // 重新拉取最新的請求列表
       fetchRequests();
+    });
+
+    // --- 監聽在線狀態事件 ---
+
+    // 收到初始的在線使用者列表
+    socket.on('onlineUsersList', (userIds) => {
+      setOnlineUsers(new Set(userIds));
+    });
+
+    // 收到使用者上線/下線通知
+    socket.on('userStatusChange', ({ userId, status }) => {
+      setOnlineUsers(prev => {
+        const newSet = new Set(prev);
+        if (status === 'online') {
+          newSet.add(userId);
+        } else {
+          newSet.delete(userId);
+        }
+        return newSet;
+      });
     });
 
     // 元件卸載時斷開連線
@@ -237,7 +257,7 @@ function ChatLayout({ currentUser, onLogout }) {
                     <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold">
                       {friend.username.charAt(0).toUpperCase()}
                     </div>
-                    <span className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full ${friend.status === 'online' ? 'bg-green-500' : 'bg-gray-400'}`}></span>
+                    <span className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full ${onlineUsers.has(friend.id) ? 'bg-green-500' : 'bg-gray-400'}`}></span>
                   </div>
                   <div className="ml-3">
                     <p className="font-medium text-gray-800">{friend.username}</p>
@@ -289,7 +309,7 @@ function ChatLayout({ currentUser, onLogout }) {
               </div>
               <div className="ml-3">
                 <h2 className="font-semibold text-gray-800">{activeFriend.username}</h2>
-                <p className="text-xs text-gray-500">{activeFriend.status === 'online' ? 'Online' : 'Offline'}</p>
+                <p className="text-xs text-gray-500">{onlineUsers.has(activeFriend.id) ? 'Online' : 'Offline'}</p>
               </div>
             </div>
 
