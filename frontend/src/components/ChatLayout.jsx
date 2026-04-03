@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
-import { ensureIdentityKeys, signMessage, getFriendKeys, saveFriendKeys, verifySignature, hashKey } from '../utils/crypto';
+import { ensureIdentityKeys, signMessage, getFriendKeys, saveFriendKeys, verifySignature, hashKey, computeAndSaveSharedSecret } from '../utils/crypto';
 
 // 假資料 (只保留訊息的，好友和請求改用真實 API)
 const MOCK_MESSAGES = [
@@ -99,6 +99,9 @@ function ChatLayout({ currentUser, onLogout }) {
     setActiveFriendKeyHash(null); // 切換好友時先清空 hash
     
     try {
+      // 取得自己的金鑰對 (為了獲取自己的 dhPrivateKey)
+      const { keypairData } = await ensureIdentityKeys(currentUser.username);
+
       // 1. 檢查 IndexedDB 是否有對方的 Identity Public Key
       let cachedKeys = await getFriendKeys(currentUser.username, friend.username);
       
@@ -127,6 +130,13 @@ function ChatLayout({ currentUser, onLogout }) {
                 identityPublicKey: cachedKeys.identityPublicKey,
                 dhPublicKey: keysData.dhPublicKey.publicKey
               });
+              // 計算並儲存 Shared Secret
+              await computeAndSaveSharedSecret(
+                currentUser.username,
+                friend.username,
+                keypairData.dhPrivateKey,
+                keysData.dhPublicKey.publicKey
+              );
             } else {
               console.warn(`DH Key signature verification failed with cached Identity Key for ${friend.username}. Fetching Identity Key from server...`);
               
@@ -149,6 +159,14 @@ function ChatLayout({ currentUser, onLogout }) {
                   });
                   const updatedHash = await hashKey(keysData.identityPublicKey);
                   setActiveFriendKeyHash(updatedHash);
+                  
+                  // 計算並儲存 Shared Secret
+                  await computeAndSaveSharedSecret(
+                    currentUser.username,
+                    friend.username,
+                    keypairData.dhPrivateKey,
+                    keysData.dhPublicKey.publicKey
+                  );
                 } else {
                   // 5. 連後端的 Identity Public Key 都驗證不過
                   console.error(`CRITICAL: Invalid DH Public Key signature even with server Identity Key for ${friend.username}!`);
@@ -182,6 +200,14 @@ function ChatLayout({ currentUser, onLogout }) {
               });
               const newHash = await hashKey(keysData.identityPublicKey);
               setActiveFriendKeyHash(newHash);
+              
+              // 計算並儲存 Shared Secret
+              await computeAndSaveSharedSecret(
+                currentUser.username,
+                friend.username,
+                keypairData.dhPrivateKey,
+                keysData.dhPublicKey.publicKey
+              );
             } else {
               console.error(`CRITICAL: Invalid DH Public Key signature for ${friend.username}!`);
               alert(`Security Warning: Could not verify identity of ${friend.username}. Chat is NOT secure.`);

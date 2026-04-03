@@ -105,3 +105,33 @@ export const hashKey = async (keyHex) => {
     return null;
   }
 };
+
+// 計算並儲存 Shared Secret Key
+export const computeAndSaveSharedSecret = async (myUsername, friendUsername, myDhPrivateKeyHex, friendDhPublicKeyHex) => {
+  const sodium = await initSodium();
+  try {
+    const myDhPrivateKeyBytes = sodium.from_hex(myDhPrivateKeyHex);
+    const friendDhPublicKeyBytes = sodium.from_hex(friendDhPublicKeyHex);
+    
+    // 使用 crypto_box_beforenm 計算共享金鑰
+    // 參數順序是 (對方公鑰, 自己私鑰)
+    const sharedSecretBytes = sodium.crypto_box_beforenm(friendDhPublicKeyBytes, myDhPrivateKeyBytes);
+    const sharedSecretHex = sodium.to_hex(sharedSecretBytes);
+    
+    // 存入 IndexedDB
+    const storageKey = `shared_secret_${myUsername}_${friendUsername}`;
+    await set(storageKey, sharedSecretHex);
+    
+    console.log(`Shared secret key for ${friendUsername} computed and saved.`);
+    return sharedSecretHex;
+  } catch (error) {
+    console.error('Failed to compute shared secret:', error);
+    return null;
+  }
+};
+
+// 取得 Shared Secret Key
+export const getSharedSecret = async (myUsername, friendUsername) => {
+  const storageKey = `shared_secret_${myUsername}_${friendUsername}`;
+  return await get(storageKey);
+};

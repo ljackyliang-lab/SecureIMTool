@@ -252,18 +252,25 @@ app.post('/api/auth/update-public-key', protect, async (req, res) => {
       return res.status(400).json({ message: 'Both Identity public key and DH public key payload (with signature) are required' });
     }
 
-    const user = await User.findById(req.user.userId);
-    if (!user) {
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user.userId,
+      {
+        $set: {
+          identityPublicKey: identityPublicKey,
+          dhPublicKey: {
+            publicKey: dhPublicKeyPayload.publicKey,
+            signature: dhPublicKeyPayload.signature
+          }
+        }
+      },
+      { returnDocument: 'after' }
+    );
+
+    if (!updatedUser) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    user.identityPublicKey = identityPublicKey;
-    user.dhPublicKey = {
-      publicKey: dhPublicKeyPayload.publicKey,
-      signature: dhPublicKeyPayload.signature
-    };
-    await user.save();
-
+    console.log(`[Success] Public keys updated in MongoDB for user: ${updatedUser.username}`);
     res.status(200).json({ message: 'Public keys updated successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });
