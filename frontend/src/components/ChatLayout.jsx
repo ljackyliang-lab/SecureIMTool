@@ -1,13 +1,23 @@
 import { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
-import { ensureIdentityKeys, signMessage, getFriendKeys, saveFriendKeys, verifySignature, hashKey, computeAndSaveSharedSecret } from '../utils/crypto';
-
-// 假資料 (只保留訊息的，好友和請求改用真實 API)
-const MOCK_MESSAGES = [
-  { id: '1', sender: 'Alice', content: 'Hey, how are you?', time: '10:00 AM' },
-  { id: '2', sender: 'me', content: 'I am good! Thanks.', time: '10:02 AM' },
-  { id: '3', sender: 'Alice', content: 'What are you up to today?', time: '10:05 AM' },
-];
+import { 
+  ensureIdentityKeys, 
+  signMessage, 
+  getFriendKeys, 
+  saveFriendKeys, 
+  verifySignature, 
+  hashKey, 
+  computeAndSaveSharedSecret, 
+  encryptMessageAEAD, 
+  decryptMessageAEAD,
+  getSharedSecret, 
+  getMessageCounter, 
+  incrementMessageCounter,
+  getReceivedMessageCounter,
+  updateReceivedMessageCounter,
+  saveMessageToLocal,
+  getLocalMessages
+} from '../utils/crypto';
 
 function ChatLayout({ currentUser, onLogout }) {
   const [activeFriend, setActiveFriend] = useState(null);
@@ -21,6 +31,9 @@ function ChatLayout({ currentUser, onLogout }) {
   const [requests, setRequests] = useState([]);
   const [addFriendMessage, setAddFriendMessage] = useState('');
   const [onlineUsers, setOnlineUsers] = useState(new Set()); // 新增追蹤在線用戶的狀態
+  const [unreadCounts, setUnreadCounts] = useState({}); // 追蹤未讀訊息數量 { friendId: count }
+  const [messageInput, setMessageInput] = useState(''); // 追蹤輸入框的訊息
+  const [currentChatMessages, setCurrentChatMessages] = useState([]); // 當前聊天室的歷史訊息
 
   // 載入好友列表
   const fetchFriends = async () => {
@@ -45,6 +58,113 @@ function ChatLayout({ currentUser, onLogout }) {
       }
     } catch (err) {
       console.error('Failed to fetch requests:', err);
+    }
+  };
+
+  // 處理未讀訊息 (拉取 -> 解密 -> 更新 IndexedDB -> 標記已讀 -> 繼續拉取)
+  const processUnreadMessages = async () => {
+    if (!currentUser?.username) return;
+
+    try {
+      while (true) {
+        // 1. 抓取最新一條未讀訊息
+        const res = await fetch('/api/messages/unread', { credentials: 'include' });
+        if (!res.ok) break;
+        
+        const data = await res.json();
+        if (!data.message) {
+          // 沒有未讀訊息了，結束迴圈
+          break;
+        }
+
+        const msg = data.message;
+        const senderUsername = msg.sender.username;
+
+        console.log(`Processing unread message from ${senderUsername}...`);
+
+        // 2. 取得共享密鑰
+        const sharedSecretHex = await getSharedSecret(currentUser.username, senderUsername);
+        if (!sharedSecretHex) {
+          console.warn(`Shared secret for ${senderUsername} not found. Skipping message.`);
+          break; // 缺少密鑰無法解密，中斷處理
+        }
+
+        // 3. 驗證與解密
+        const decryptedText = await decryptMessageAEAD(
+          msg.encryptedPayload,
+          sharedSecretHex,
+          msg.iv,
+          msg.ad
+        );
+
+        if (!decryptedText) {
+          console.error(`[Security Alert] Message decryption or tag verification failed for message from ${senderUsername}! Possible tampering or mismatched keys.`);
+          alert(`Security Alert: A message from ${senderUsername} could not be verified. It might have been tampered with.`);
+          break; // 驗證失敗，中斷處理以策安全
+        }
+
+        // 4. 解析 AAD 中的 Counter 並進行 Replay Attack 防禦檢查
+        let incomingCounter = 0;
+        const adParts = msg.ad.split(';');
+        for (const part of adParts) {
+          if (part.startsWith('counter:')) {
+            incomingCounter = parseInt(part.split(':')[1], 10);
+          }
+        }
+
+        const localCounter = await getReceivedMessageCounter(currentUser.username, senderUsername);
+        if (incomingCounter <= localCounter) {
+          console.error(`[Security Alert] Replay attack detected! Incoming counter (${incomingCounter}) is not greater than local counter (${localCounter}).`);
+          alert(`Security Alert: Replay attack detected from ${senderUsername}!`);
+          break; // 發現重放攻擊，中斷處理
+        }
+
+        // 5. 驗證通過，儲存解密後的訊息到 IndexedDB
+        console.log(`[Success] Decrypted message from ${senderUsername}: ${decryptedText}`);
+        const newMessage = {
+          id: msg._id,
+          sender: senderUsername,
+          content: decryptedText,
+          time: new Date(msg.createdAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+        const updatedHistory = await saveMessageToLocal(currentUser.username, senderUsername, newMessage);
+        
+        // 無論是透過參數還是直接抓 state，只要畫面停在這個聊天對象上，就強制重新載入並刷新畫面
+        // 為了避免 state closure 問題，透過 set 函數拿到最新的 activeFriend
+        setActiveFriend((currentFriend) => {
+          if (currentFriend && currentFriend.username === senderUsername) {
+            // 直接用剛算出來的 updatedHistory 來更新
+            setCurrentChatMessages(updatedHistory);
+          }
+          return currentFriend;
+        });
+        
+        // 6. 更新本地的接收 Counter
+        await updateReceivedMessageCounter(currentUser.username, senderUsername, incomingCounter);
+
+        // 7. 通知後端標記已讀 (status: 'delivered')
+        await fetch(`/api/messages/${msg._id}/status`, {
+          method: 'PUT',
+          credentials: 'include'
+        });
+        
+        console.log(`Message ${msg._id} marked as delivered.`);
+      }
+    } catch (error) {
+      console.error('Error processing unread messages:', error);
+    }
+  };
+
+  // 取得未讀訊息數量
+  const fetchUnreadCounts = async () => {
+    try {
+      const res = await fetch('/api/messages/unread-counts', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setUnreadCounts(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch unread counts:', err);
     }
   };
 
@@ -98,6 +218,15 @@ function ChatLayout({ currentUser, onLogout }) {
     setActiveFriend(friend);
     setActiveFriendKeyHash(null); // 切換好友時先清空 hash
     
+    // 如果該好友有未讀，點擊時清除未讀 (純前端預先清除，後端實際已讀邏輯稍後再補)
+    if (unreadCounts[friend.id]) {
+      setUnreadCounts(prev => {
+        const newCounts = { ...prev };
+        delete newCounts[friend.id];
+        return newCounts;
+      });
+    }
+
     try {
       // 取得自己的金鑰對 (為了獲取自己的 dhPrivateKey)
       const { keypairData } = await ensureIdentityKeys(currentUser.username);
@@ -141,7 +270,7 @@ function ChatLayout({ currentUser, onLogout }) {
               console.warn(`DH Key signature verification failed with cached Identity Key for ${friend.username}. Fetching Identity Key from server...`);
               
               // 4. 驗證不正確，去後端拿最新的 Identity Public Key 再次驗證
-              // (因為 /api/friends/:id/keys 已經同時回傳了 identityPublicKey 和 dhPublicKey，我們直接用 keysData 裡的來驗)
+              // (因為 /api/friends/:id/keys 已經同時回傳了 identityPublicKey 和 dhPublicKey，直接用 keysData 裡的來驗)
               if (keysData.identityPublicKey) {
                 isValid = await verifySignature(
                   keysData.dhPublicKey.publicKey,
@@ -218,8 +347,80 @@ function ChatLayout({ currentUser, onLogout }) {
         }
       }
       
+      // 載入與此好友的歷史訊息
+      const history = await getLocalMessages(currentUser.username, friend.username);
+      setCurrentChatMessages(history);
+      
     } catch (err) {
       console.error('Error handling friend click:', err);
+    }
+  };
+
+  // 發送訊息邏輯
+  const handleSendMessage = async (e) => {
+    e.preventDefault();
+    if (!messageInput.trim() || !activeFriend) return;
+
+    try {
+      // 1. 從 IndexedDB 取出共享密鑰
+      const sharedSecretHex = await getSharedSecret(currentUser.username, activeFriend.username);
+      if (!sharedSecretHex) {
+        alert("Cannot send message: Shared secret key not found. Please re-select the friend to negotiate keys.");
+        return;
+      }
+
+      // 2. 取得目前的 Counter
+      const counter = await getMessageCounter(currentUser.username, activeFriend.username);
+
+      // 3. 準備附加資料 (AD)，包含 timestamp 與 counter
+      const timestamp = Date.now().toString();
+      const additionalData = `timestamp:${timestamp};counter:${counter}`;
+
+      // 4. AEAD 加密訊息
+      const encryptedData = await encryptMessageAEAD(messageInput, sharedSecretHex, additionalData);
+      
+      if (!encryptedData) {
+        throw new Error("Encryption failed");
+      }
+
+      // 5. 呼叫後端 API 傳送
+      const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          recipientId: activeFriend.id,
+          encryptedPayload: encryptedData.encryptedPayload,
+          iv: encryptedData.iv,
+          ad: encryptedData.ad
+        })
+      });
+
+      if (res.ok) {
+        // 發送成功後，遞增本地 Counter
+        await incrementMessageCounter(currentUser.username, activeFriend.username);
+        
+        // 將明文訊息存入本地 IndexedDB 並更新 UI
+        const newMessage = {
+          id: Date.now().toString(),
+          sender: currentUser.username,
+          content: messageInput,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+        
+        const updatedHistory = await saveMessageToLocal(currentUser.username, activeFriend.username, newMessage);
+        setCurrentChatMessages(updatedHistory);
+        
+        // 清空輸入框
+        setMessageInput('');
+        console.log(`Message sent securely! (Counter: ${counter})`);
+      } else {
+        const errorData = await res.json();
+        console.error("Failed to send message:", errorData.message);
+      }
+
+    } catch (err) {
+      console.error('Send message error:', err);
     }
   };
 
@@ -259,6 +460,17 @@ function ChatLayout({ currentUser, onLogout }) {
     socket.on('friendRequestRemoved', (data) => {
       console.log('Friend request removed:', data.action);
       fetchRequests();
+    });
+
+    // 收到新訊息通知 (去更新未讀數量並嘗試解密)
+    socket.on('newMessageNotification', (data) => {
+      console.log('New message notification from:', data.senderId);
+      
+      // 更新未讀數量
+      fetchUnreadCounts();
+      
+      // 觸發背景處理未讀訊息
+      processUnreadMessages();
     });
 
     // --- 監聽在線狀態事件 ---
@@ -325,6 +537,10 @@ function ChatLayout({ currentUser, onLogout }) {
         // 金鑰處理完後，載入好友與請求資料
         fetchFriends();
         fetchRequests();
+        fetchUnreadCounts(); // 一併載入未讀訊息數
+        
+        // 登入完成、上傳公鑰後，主動檢查是否有離線時的未讀訊息
+        processUnreadMessages();
       } catch (err) {
         console.error('Error during key initialization or upload:', err);
       }
@@ -399,6 +615,11 @@ function ChatLayout({ currentUser, onLogout }) {
                       {friend.username.charAt(0).toUpperCase()}
                     </div>
                     <span className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full ${onlineUsers.has(friend.id) ? 'bg-green-500' : 'bg-gray-400'}`}></span>
+                    {unreadCounts[friend.id] > 0 && (
+                      <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                        {unreadCounts[friend.id]}
+                      </span>
+                    )}
                   </div>
                   <div className="ml-3">
                     <p className="font-medium text-gray-800">{friend.username}</p>
@@ -465,25 +686,30 @@ function ChatLayout({ currentUser, onLogout }) {
             </div>
 
             {/* 訊息列表區 */}
-            <div className="flex-1 p-6 overflow-y-auto bg-gray-50">
-              <div className="space-y-4">
-                {MOCK_MESSAGES.map(msg => (
-                  <div key={msg.id} className={`flex ${msg.sender === 'me' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-xs lg:max-w-md px-4 py-2 rounded-2xl ${msg.sender === 'me' ? 'bg-blue-500 text-white rounded-br-none' : 'bg-white border border-gray-200 text-gray-800 rounded-bl-none shadow-sm'}`}>
-                      <p className="text-sm">{msg.content}</p>
-                      <p className={`text-[10px] mt-1 text-right ${msg.sender === 'me' ? 'text-blue-100' : 'text-gray-400'}`}>
+            <div className="flex-1 p-6 overflow-y-auto bg-gray-50 flex flex-col-reverse">
+              <div className="space-y-4 flex flex-col justify-end">
+                {currentChatMessages.map(msg => (
+                  <div key={msg.id} className={`flex ${msg.sender === currentUser.username ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-xs lg:max-w-md px-4 py-2 rounded-2xl ${msg.sender === currentUser.username ? 'bg-blue-500 text-white rounded-br-none' : 'bg-white border border-gray-200 text-gray-800 rounded-bl-none shadow-sm'}`}>
+                      <p className="text-sm break-words">{msg.content}</p>
+                      <p className={`text-[10px] mt-1 text-right ${msg.sender === currentUser.username ? 'text-blue-100' : 'text-gray-400'}`}>
                         {msg.time}
                       </p>
                     </div>
                   </div>
                 ))}
+                {currentChatMessages.length === 0 && (
+                  <div className="text-center text-gray-400 text-sm mt-10">
+                    No messages yet. Start the conversation!
+                  </div>
+                )}
               </div>
             </div>
 
             {/* 輸入區 */}
             <div className="p-4 border-t border-gray-200 bg-white">
-              <div className="flex items-center space-x-2">
-                <button className="p-2 text-gray-400 hover:text-gray-600 transition-colors">
+              <form onSubmit={handleSendMessage} className="flex items-center space-x-2">
+                <button type="button" className="p-2 text-gray-400 hover:text-gray-600 transition-colors">
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
                   </svg>
@@ -491,14 +717,16 @@ function ChatLayout({ currentUser, onLogout }) {
                 <input 
                   type="text" 
                   placeholder="Type a message..." 
+                  value={messageInput}
+                  onChange={(e) => setMessageInput(e.target.value)}
                   className="flex-1 bg-gray-100 border-transparent focus:bg-white focus:border-blue-400 focus:ring-0 rounded-full px-4 py-2 text-sm transition-colors"
                 />
-                <button className="p-2 bg-blue-500 text-white rounded-full hover:bg-blue-600 transition-colors">
+                <button type="submit" className="p-2 bg-blue-500 text-white rounded-full hover:bg-blue-600 transition-colors">
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-1" viewBox="0 0 20 20" fill="currentColor">
                     <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
                   </svg>
                 </button>
-              </div>
+              </form>
             </div>
           </>
         ) : (

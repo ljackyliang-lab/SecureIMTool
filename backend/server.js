@@ -95,6 +95,7 @@ mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/test')
 const Example = require('./models/Example');
 const User = require('./models/User');
 const Friendship = require('./models/Friendship');
+const MessageQueue = require('./models/MessageQueue');
 
 // Basic Route
 app.get('/', (req, res) => {
@@ -480,6 +481,135 @@ app.get('/api/friends/:id/keys', protect, async (req, res) => {
       identityPublicKey: friend.identityPublicKey,
       dhPublicKey: friend.dhPublicKey
     });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// --- Messages API Routes ---
+
+// 發送加密訊息
+app.post('/api/messages', protect, async (req, res) => {
+  try {
+    const { recipientId, encryptedPayload, iv, ad } = req.body;
+    const senderId = req.user.userId;
+
+    if (!recipientId || !encryptedPayload || !iv || !ad) {
+      return res.status(400).json({ message: 'Missing required message fields' });
+    }
+
+    // 檢查是否為好友關係
+    const friendship = await Friendship.findOne({
+      $or: [
+        { requester: senderId, recipient: recipientId },
+        { requester: recipientId, recipient: senderId }
+      ],
+      status: 'accepted'
+    });
+
+    if (!friendship) {
+      return res.status(403).json({ message: 'You can only send messages to friends' });
+    }
+
+    // 儲存到 MessageQueue
+    const message = new MessageQueue({
+      sender: senderId,
+      recipient: recipientId,
+      encryptedPayload,
+      iv,
+      ad,
+      status: 'sent',
+      isRead: false
+      // expireAt 不是必填，預設不帶
+    });
+
+    await message.save();
+
+    // 如果對方在線，透過 Socket.io 推送通知 (要求對方去拉取未讀數量)
+    const recipientSocketId = req.onlineUsers.get(recipientId);
+    if (recipientSocketId) {
+      req.io.to(recipientSocketId).emit('newMessageNotification', {
+        senderId: senderId
+      });
+    }
+
+    res.status(201).json({ message: 'Message sent successfully', messageId: message._id });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 取得未讀訊息數量 (按寄件者分組)
+app.get('/api/messages/unread-counts', protect, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    // 聚合查詢：找出 recipient 是自己且 isRead 為 false 的訊息，依據 sender 分組計數
+    const unreadCounts = await MessageQueue.aggregate([
+      { 
+        $match: { 
+          recipient: new mongoose.Types.ObjectId(userId), 
+          isRead: false 
+        } 
+      },
+      { 
+        $group: { 
+          _id: '$sender', 
+          count: { $sum: 1 } 
+        } 
+      }
+    ]);
+
+    // 將結果轉為較容易前端讀取的格式 { senderId: count }
+    const result = {};
+    unreadCounts.forEach(item => {
+      result[item._id.toString()] = item.count;
+    });
+
+    res.status(200).json(result);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 取得最新的一條未讀訊息 (依照 createdAt 排序)
+app.get('/api/messages/unread', protect, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    const message = await MessageQueue.findOne({
+      recipient: userId,
+      isRead: false
+    })
+    .sort({ createdAt: 1 }) // 1 代表 ASC (最早的優先)，這樣才能依序處理
+    .populate('sender', 'username');
+
+    if (!message) {
+      return res.status(200).json({ message: null }); // 沒有未讀訊息
+    }
+
+    res.status(200).json({ message });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// 標記訊息為已讀並更新狀態為 delivered
+app.put('/api/messages/:id/status', protect, async (req, res) => {
+  try {
+    const messageId = req.params.id;
+    const userId = req.user.userId;
+
+    const message = await MessageQueue.findOne({ _id: messageId, recipient: userId });
+    if (!message) {
+      return res.status(404).json({ message: 'Message not found or unauthorized' });
+    }
+
+    message.isRead = true;
+    message.status = 'delivered';
+    await message.save();
+
+    res.status(200).json({ message: 'Message status updated successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

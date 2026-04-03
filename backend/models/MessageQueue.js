@@ -17,6 +17,16 @@ const messageQueueSchema = new mongoose.Schema({
     type: String, 
     required: true 
   },
+  // AEAD 加密所需的隨機 IV (Initialization Vector)
+  iv: {
+    type: String,
+    required: true
+  },
+  // 附加驗證資料 (Additional Data)，如 timestamp, counter 等，不加密但參與 tag 計算
+  ad: {
+    type: String,
+    required: true
+  },
   // 專題要求 (R17)：傳遞狀態 [cite: 100]
   status: {
     type: String,
@@ -26,11 +36,15 @@ const messageQueueSchema = new mongoose.Schema({
     ],
     default: 'sent'
   },
+  // 是否已讀，用於計算未讀訊息數量
+  isRead: {
+    type: Boolean,
+    default: false
+  },
   // 專題要求 (R12/R21)：伺服器盡力刪除過期密文 [cite: 85, 114]
-  // 當時間超過 expireAt 設定的時間，MongoDB 會在背景自動刪除這筆資料！
+  // 當時間超過 expireAt 設定的時間，MongoDB 會在背景自動刪除這筆資料！(非必填)
   expireAt: { 
-    type: Date, 
-    required: true 
+    type: Date
   }
 }, { timestamps: true });
 

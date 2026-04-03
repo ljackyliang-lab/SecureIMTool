@@ -135,3 +135,154 @@ export const getSharedSecret = async (myUsername, friendUsername) => {
   const storageKey = `shared_secret_${myUsername}_${friendUsername}`;
   return await get(storageKey);
 };
+
+// 將 Hex 轉為 Uint8Array 的輔助函數 (不依賴 libsodium)
+const hexToBytes = (hex) => {
+  let bytes = new Uint8Array(Math.ceil(hex.length / 2));
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  }
+  return bytes;
+};
+
+// 將 Uint8Array 轉為 Hex 的輔助函數
+const bytesToHex = (bytes) => {
+  return Array.from(bytes)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+};
+
+// 使用 Web Crypto API 的 AES-GCM 進行 AEAD 加密訊息
+export const encryptMessageAEAD = async (messageText, sharedSecretHex, additionalDataText) => {
+  try {
+    const encoder = new TextEncoder();
+    const messageBytes = encoder.encode(messageText);
+    const adBytes = encoder.encode(additionalDataText);
+    
+    // 將 libsodium 算出的 sharedSecretHex 轉為 Bytes
+    const sharedSecretBytes = hexToBytes(sharedSecretHex);
+    
+    // AES-256 需要剛好 32 bytes (256 bits) 的 key，使用 Web Crypto 導入
+    const cryptoKey = await window.crypto.subtle.importKey(
+      "raw",
+      sharedSecretBytes.slice(0, 32), // 確保剛好 32 bytes
+      { name: "AES-GCM" },
+      false,
+      ["encrypt"]
+    );
+    
+    // 產生隨機 IV (nonce) - AES-GCM 推薦 12 bytes
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    
+    // 進行 AES-GCM 加密，返回的 encryptedBuffer 會包含 Ciphertext 和 Auth Tag (附加在最後 16 bytes)
+    const encryptedBuffer = await window.crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv: iv,
+        additionalData: adBytes,
+        tagLength: 128 // 128 bits = 16 bytes auth tag
+      },
+      cryptoKey,
+      messageBytes
+    );
+
+    const encryptedBytes = new Uint8Array(encryptedBuffer);
+
+    return {
+      encryptedPayload: bytesToHex(encryptedBytes), // 包含了密文和 Auth Tag
+      iv: bytesToHex(iv), // AES-GCM 使用 iv 而不是 nonce 命名，但概念相同
+      ad: additionalDataText // 原始 AD 文字，直接隨密文傳給伺服器
+    };
+  } catch (error) {
+    console.error('AES-GCM encryption error:', error);
+    return null;
+  }
+};
+
+// 使用 Web Crypto API 的 AES-GCM 進行 AEAD 解密訊息
+export const decryptMessageAEAD = async (encryptedPayloadHex, sharedSecretHex, ivHex, additionalDataText) => {
+  try {
+    const encoder = new TextEncoder();
+    const adBytes = encoder.encode(additionalDataText);
+    
+    const sharedSecretBytes = hexToBytes(sharedSecretHex);
+    const encryptedBytes = hexToBytes(encryptedPayloadHex);
+    const iv = hexToBytes(ivHex);
+    
+    // AES-256 需要剛好 32 bytes (256 bits) 的 key
+    const cryptoKey = await window.crypto.subtle.importKey(
+      "raw",
+      sharedSecretBytes.slice(0, 32),
+      { name: "AES-GCM" },
+      false,
+      ["decrypt"]
+    );
+    
+    // 進行 AES-GCM 解密，如果 Tag 驗證失敗 (或 AAD 被修改)，subtle.decrypt 會直接拋出例外
+    const decryptedBuffer = await window.crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: iv,
+        additionalData: adBytes,
+        tagLength: 128
+      },
+      cryptoKey,
+      encryptedBytes
+    );
+
+    const decoder = new TextDecoder();
+    return decoder.decode(decryptedBuffer);
+  } catch (error) {
+    // 驗證失敗 (包含 Tag 不符、密文被竄改、共享密鑰不一致) 都會進入這裡
+    console.error('AES-GCM decryption/verification failed:', error);
+    return null; // 回傳 null 讓外部判斷驗證失敗
+  }
+};
+
+// 取得目前的發送訊息 Counter，若無則預設為 0
+export const getMessageCounter = async (myUsername, friendUsername) => {
+  const storageKey = `msg_counter_${myUsername}_${friendUsername}`;
+  const counter = await get(storageKey);
+  // 如果尚未設定過 (null/undefined)，回傳 0；否則解析為數字 (即使是 '0' 也會正確解析為 0)
+  return counter !== undefined && counter !== null ? parseInt(counter, 10) : 0;
+};
+
+// 遞增並儲存發送訊息 Counter
+export const incrementMessageCounter = async (myUsername, friendUsername) => {
+  const storageKey = `msg_counter_${myUsername}_${friendUsername}`;
+  const currentCounter = await getMessageCounter(myUsername, friendUsername);
+  const nextCounter = currentCounter + 1;
+  await set(storageKey, nextCounter);
+  return nextCounter;
+};
+
+// 取得接收訊息 Counter (對方發過來的)，用以防範重放攻擊 (Replay Attack)
+export const getReceivedMessageCounter = async (myUsername, friendUsername) => {
+  const storageKey = `recv_msg_counter_${myUsername}_${friendUsername}`;
+  const counter = await get(storageKey);
+  // 如果尚未設定過 (null/undefined)，回傳 -1，這樣第一筆訊息 (0) 才能大於 -1
+  return counter !== undefined && counter !== null ? parseInt(counter, 10) : -1;
+};
+
+// 更新接收訊息 Counter
+export const updateReceivedMessageCounter = async (myUsername, friendUsername, newCounter) => {
+  const storageKey = `recv_msg_counter_${myUsername}_${friendUsername}`;
+  await set(storageKey, parseInt(newCounter, 10));
+};
+
+// 儲存明文訊息到本地 IndexedDB
+export const saveMessageToLocal = async (myUsername, friendUsername, messageData) => {
+  const storageKey = `chat_history_${myUsername}_${friendUsername}`;
+  const history = await get(storageKey) || [];
+  
+  // messageData 結構範例: { id: string, sender: string, content: string, time: string }
+  history.push(messageData);
+  await set(storageKey, history);
+  return history;
+};
+
+// 取得與特定好友的歷史訊息
+export const getLocalMessages = async (myUsername, friendUsername) => {
+  const storageKey = `chat_history_${myUsername}_${friendUsername}`;
+  return await get(storageKey) || [];
+};
