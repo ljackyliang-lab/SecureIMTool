@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
-import { ensureIdentityKeys, signMessage } from '../utils/crypto';
+import { ensureIdentityKeys, signMessage, getFriendKeys, saveFriendKeys, verifySignature, hashKey } from '../utils/crypto';
 
 // 假資料 (只保留訊息的，好友和請求改用真實 API)
 const MOCK_MESSAGES = [
@@ -11,6 +11,7 @@ const MOCK_MESSAGES = [
 
 function ChatLayout({ currentUser, onLogout }) {
   const [activeFriend, setActiveFriend] = useState(null);
+  const [activeFriendKeyHash, setActiveFriendKeyHash] = useState(null);
   const [showAddFriend, setShowAddFriend] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('chats'); // 'chats' or 'requests'
@@ -67,6 +68,7 @@ function ChatLayout({ currentUser, onLogout }) {
         setAddFriendMessage(`Error: ${data.message}`);
       }
     } catch (err) {
+      console.error('Failed to send request:', err);
       setAddFriendMessage('Network error');
     }
   };
@@ -88,6 +90,110 @@ function ChatLayout({ currentUser, onLogout }) {
       }
     } catch (err) {
       console.error('Failed to respond to request:', err);
+    }
+  };
+
+  // 點擊好友開始聊天
+  const handleFriendClick = async (friend) => {
+    setActiveFriend(friend);
+    setActiveFriendKeyHash(null); // 切換好友時先清空 hash
+    
+    try {
+      // 1. 檢查 IndexedDB 是否有對方的 Identity Public Key
+      let cachedKeys = await getFriendKeys(currentUser.username, friend.username);
+      
+      if (cachedKeys && cachedKeys.identityPublicKey) {
+        console.log(`Found Identity Public Key for ${friend.username} in IndexedDB.`);
+        const initialHash = await hashKey(cachedKeys.identityPublicKey);
+        setActiveFriendKeyHash(initialHash);
+        
+        // 2. 向後端拿對方的 DH Public Key (無論有沒有都去拿最新的)
+        const res = await fetch(`/api/friends/${friend.id}/keys`, { credentials: 'include' });
+        if (res.ok) {
+          const keysData = await res.json();
+          
+          if (keysData.dhPublicKey && keysData.dhPublicKey.signature) {
+            // 3. 用本地的 Identity Public Key 驗證剛拿到的 DH Public Key 簽章
+            let isValid = await verifySignature(
+              keysData.dhPublicKey.publicKey, 
+              keysData.dhPublicKey.signature, 
+              cachedKeys.identityPublicKey
+            );
+            
+            if (isValid) {
+              console.log(`Successfully verified DH Public Key signature using cached Identity Key for ${friend.username}`);
+              // 更新 IndexedDB
+              await saveFriendKeys(currentUser.username, friend.username, {
+                identityPublicKey: cachedKeys.identityPublicKey,
+                dhPublicKey: keysData.dhPublicKey.publicKey
+              });
+            } else {
+              console.warn(`DH Key signature verification failed with cached Identity Key for ${friend.username}. Fetching Identity Key from server...`);
+              
+              // 4. 驗證不正確，去後端拿最新的 Identity Public Key 再次驗證
+              // (因為 /api/friends/:id/keys 已經同時回傳了 identityPublicKey 和 dhPublicKey，我們直接用 keysData 裡的來驗)
+              if (keysData.identityPublicKey) {
+                isValid = await verifySignature(
+                  keysData.dhPublicKey.publicKey,
+                  keysData.dhPublicKey.signature,
+                  keysData.identityPublicKey
+                );
+                
+                if (isValid) {
+                  console.log(`Successfully verified DH Public Key signature using SERVER Identity Key for ${friend.username}`);
+                  alert(`Notice: ${friend.username} has changed their security keys.`);
+                  // 更新 IndexedDB
+                  await saveFriendKeys(currentUser.username, friend.username, {
+                    identityPublicKey: keysData.identityPublicKey,
+                    dhPublicKey: keysData.dhPublicKey.publicKey
+                  });
+                  const updatedHash = await hashKey(keysData.identityPublicKey);
+                  setActiveFriendKeyHash(updatedHash);
+                } else {
+                  // 5. 連後端的 Identity Public Key 都驗證不過
+                  console.error(`CRITICAL: Invalid DH Public Key signature even with server Identity Key for ${friend.username}!`);
+                  alert(`Security Warning: Could not verify identity of ${friend.username}. Chat is NOT secure.`);
+                }
+              }
+            }
+          }
+        }
+      } else {
+        console.log(`No Identity Key for ${friend.username} found in IndexedDB. Fetching from server...`);
+        // 本地完全沒有對方的公鑰，向後端發送請求取得所有公鑰
+        const res = await fetch(`/api/friends/${friend.id}/keys`, { credentials: 'include' });
+        
+        if (res.ok) {
+          const keysData = await res.json();
+          
+          if (keysData.identityPublicKey && keysData.dhPublicKey && keysData.dhPublicKey.signature) {
+            const isValid = await verifySignature(
+              keysData.dhPublicKey.publicKey, 
+              keysData.dhPublicKey.signature, 
+              keysData.identityPublicKey
+            );
+            
+            if (isValid) {
+              console.log(`Successfully verified DH Public Key signature using server Identity Key for ${friend.username}`);
+              // 驗證成功，存入 IndexedDB
+              await saveFriendKeys(currentUser.username, friend.username, {
+                identityPublicKey: keysData.identityPublicKey,
+                dhPublicKey: keysData.dhPublicKey.publicKey
+              });
+              const newHash = await hashKey(keysData.identityPublicKey);
+              setActiveFriendKeyHash(newHash);
+            } else {
+              console.error(`CRITICAL: Invalid DH Public Key signature for ${friend.username}!`);
+              alert(`Security Warning: Could not verify identity of ${friend.username}. Chat is NOT secure.`);
+            }
+          }
+        } else {
+          console.error(`Failed to fetch keys for ${friend.username}`);
+        }
+      }
+      
+    } catch (err) {
+      console.error('Error handling friend click:', err);
     }
   };
 
@@ -260,7 +366,7 @@ function ChatLayout({ currentUser, onLogout }) {
                 <li 
                   key={friend.id} 
                   className={`p-3 hover:bg-gray-50 cursor-pointer transition-colors flex items-center ${activeFriend?.id === friend.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''}`}
-                  onClick={() => setActiveFriend(friend)}
+                  onClick={() => handleFriendClick(friend)}
                 >
                   <div className="relative">
                     <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold">
@@ -317,7 +423,17 @@ function ChatLayout({ currentUser, onLogout }) {
                 {activeFriend.username.charAt(0).toUpperCase()}
               </div>
               <div className="ml-3">
-                <h2 className="font-semibold text-gray-800">{activeFriend.username}</h2>
+                <div className="flex items-center space-x-2">
+                  <h2 className="font-semibold text-gray-800">{activeFriend.username}</h2>
+                  {activeFriendKeyHash && (
+                    <span 
+                      className="px-2 py-0.5 bg-gray-100 text-gray-500 text-xs rounded-full border border-gray-200 font-mono cursor-help"
+                      title={`Identity Key Hash: ${activeFriendKeyHash}`}
+                    >
+                      ID: {activeFriendKeyHash.substring(0, 8)}...
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-gray-500">{onlineUsers.has(activeFriend.id) ? 'Online' : 'Offline'}</p>
               </div>
             </div>

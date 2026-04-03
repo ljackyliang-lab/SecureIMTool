@@ -444,6 +444,40 @@ app.post('/api/friends/respond', protect, async (req, res) => {
   }
 });
 
+// 取得特定好友的公鑰資訊
+app.get('/api/friends/:id/keys', protect, async (req, res) => {
+  try {
+    const friendId = req.params.id;
+    const userId = req.user.userId;
+
+    // 確認他們真的是好友
+    const friendship = await Friendship.findOne({
+      $or: [
+        { requester: userId, recipient: friendId },
+        { requester: friendId, recipient: userId }
+      ],
+      status: 'accepted'
+    });
+
+    if (!friendship) {
+      return res.status(403).json({ message: 'Not authorized to access keys for this user' });
+    }
+
+    const friend = await User.findById(friendId).select('identityPublicKey dhPublicKey username');
+    if (!friend) {
+      return res.status(404).json({ message: 'Friend not found' });
+    }
+
+    res.status(200).json({
+      username: friend.username,
+      identityPublicKey: friend.identityPublicKey,
+      dhPublicKey: friend.dhPublicKey
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 // --- Example Database Routes ---
 
 // 1. Create a new example (Create)
