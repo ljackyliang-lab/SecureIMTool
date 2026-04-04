@@ -63,7 +63,14 @@ function ChatLayout({ currentUser, onLogout }) {
 
   // 處理未讀訊息 (拉取 -> 解密 -> 更新 IndexedDB -> 標記已讀 -> 繼續拉取)
   const processUnreadMessages = async () => {
-    if (!currentUser?.username) return;
+    // 防止同時多個 processUnreadMessages 互相干擾
+    if (window.isProcessingUnread) return;
+    window.isProcessingUnread = true;
+
+    if (!currentUser?.username) {
+      window.isProcessingUnread = false;
+      return;
+    }
 
     try {
       while (true) {
@@ -113,9 +120,19 @@ function ChatLayout({ currentUser, onLogout }) {
         }
 
         const localCounter = await getReceivedMessageCounter(currentUser.username, senderUsername);
-        if (incomingCounter <= localCounter) {
+        
+        // 只有當 localCounter 已經大於等於 0 (代表已經收過訊息) 且 incoming 真的比較小或等於時，才算是 Replay Attack
+        // 避免在還沒建立通訊或第一次通訊時產生誤判
+        if (localCounter >= 0 && incomingCounter <= localCounter) {
           console.error(`[Security Alert] Replay attack detected! Incoming counter (${incomingCounter}) is not greater than local counter (${localCounter}).`);
           alert(`Security Alert: Replay attack detected from ${senderUsername}!`);
+          
+          // 如果偵測到重放攻擊，為了避免無限迴圈，我們仍然要把這條問題訊息標記為已讀，然後再 break 中斷處理
+          await fetch(`/api/messages/${msg._id}/status`, {
+            method: 'PUT',
+            credentials: 'include'
+          });
+          
           break; // 發現重放攻擊，中斷處理
         }
 
@@ -152,6 +169,9 @@ function ChatLayout({ currentUser, onLogout }) {
       }
     } catch (error) {
       console.error('Error processing unread messages:', error);
+    } finally {
+      // 處理結束，釋放鎖
+      window.isProcessingUnread = false;
     }
   };
 
