@@ -52,7 +52,7 @@ function AuthForm({ onLoginSuccess }) {
           setMessage(`Success: ${data.message}`);
           
           if (onLoginSuccess) {
-            // 延遲上傳公鑰：我們將登入成功的 userData 傳遞給上層，
+            // 延遲上傳公鑰：將登入成功的 userData 傳遞給上層，
             // 讓 ChatLayout 在確定 Cookie 生效並渲染後再去處理公鑰上傳
             onLoginSuccess(data);
           }

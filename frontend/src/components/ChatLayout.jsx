@@ -519,6 +519,33 @@ function ChatLayout({ currentUser, onLogout }) {
     };
   }, []); // 只需要在組件掛載時執行一次
 
+  // 處理封鎖或刪除好友
+  const handleFriendAction = async (friendId, action) => {
+    if (!window.confirm(`Are you sure you want to ${action} this user?`)) return;
+    
+    try {
+      const res = await fetch(`/api/friends/${friendId}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action })
+      });
+      
+      if (res.ok) {
+        if (activeFriend?.id === friendId) {
+          setActiveFriend(null);
+          setCurrentChatMessages([]);
+        }
+        fetchFriends(); // 重新拉取好友列表
+      } else {
+        const data = await res.json();
+        alert(`Error: ${data.message}`);
+      }
+    } catch (err) {
+      console.error(`Failed to ${action} friend:`, err);
+    }
+  };
+
   // 當成功進入聊天介面後，確保本地金鑰存在並上傳公鑰
   useEffect(() => {
     const initAndUploadKeys = async () => {
@@ -615,7 +642,7 @@ function ChatLayout({ currentUser, onLogout }) {
             className={`flex-1 py-2 text-center ${activeTab === 'requests' ? 'border-b-2 border-blue-500 font-semibold text-blue-600' : 'text-gray-500 hover:bg-gray-50'}`}
             onClick={() => setActiveTab('requests')}
           >
-            Requests <span className="ml-1 bg-red-500 text-white text-xs px-1.5 rounded-full">1</span>
+            Requests {requests.filter(r => r.type === 'incoming').length > 0 && <span className="ml-1 bg-red-500 text-white text-xs px-1.5 rounded-full">{requests.filter(r => r.type === 'incoming').length}</span>}
           </button>
         </div>
 
@@ -623,8 +650,8 @@ function ChatLayout({ currentUser, onLogout }) {
         <div className="flex-1 overflow-y-auto">
           {activeTab === 'chats' && (
             <ul className="divide-y divide-gray-100">
-              {friends.length === 0 && <p className="p-4 text-center text-gray-500 text-sm">No friends yet. Add some!</p>}
-              {friends.map(friend => (
+              {friends.filter(f => f.friendshipStatus !== 'blocked').length === 0 && <p className="p-4 text-center text-gray-500 text-sm">No friends yet. Add some!</p>}
+              {friends.filter(f => f.friendshipStatus !== 'blocked').map(friend => (
                 <li 
                   key={friend.id} 
                   className={`p-3 hover:bg-gray-50 cursor-pointer transition-colors flex items-center ${activeFriend?.id === friend.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''}`}
@@ -685,23 +712,43 @@ function ChatLayout({ currentUser, onLogout }) {
         {activeFriend ? (
           <>
             {/* 對話框標頭 */}
-            <div className="h-16 border-b border-gray-200 flex items-center px-6 bg-white">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold">
-                {activeFriend.username.charAt(0).toUpperCase()}
-              </div>
-              <div className="ml-3">
-                <div className="flex items-center space-x-2">
-                  <h2 className="font-semibold text-gray-800">{activeFriend.username}</h2>
-                  {activeFriendKeyHash && (
-                    <span 
-                      className="px-2 py-0.5 bg-gray-100 text-gray-500 text-xs rounded-full border border-gray-200 font-mono cursor-help"
-                      title={`Identity Key Hash: ${activeFriendKeyHash}`}
-                    >
-                      ID: {activeFriendKeyHash.substring(0, 8)}...
-                    </span>
-                  )}
+            <div className="h-16 border-b border-gray-200 flex items-center justify-between px-6 bg-white">
+              <div className="flex items-center">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold">
+                  {activeFriend.username.charAt(0).toUpperCase()}
                 </div>
-                <p className="text-xs text-gray-500">{onlineUsers.has(activeFriend.id) ? 'Online' : 'Offline'}</p>
+                <div className="ml-3">
+                  <div className="flex items-center space-x-2">
+                    <h2 className="font-semibold text-gray-800">{activeFriend.username}</h2>
+                    {activeFriendKeyHash && (
+                      <span 
+                        className="px-2 py-0.5 bg-gray-100 text-gray-500 text-xs rounded-full border border-gray-200 font-mono cursor-help"
+                        title={`Identity Key Hash: ${activeFriendKeyHash}`}
+                      >
+                        ID: {activeFriendKeyHash.substring(0, 8)}...
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500">{onlineUsers.has(activeFriend.id) ? 'Online' : 'Offline'}</p>
+                </div>
+              </div>
+              
+              {/* 好友操作選單 (封鎖/刪除) */}
+              <div className="flex space-x-3">
+                <button 
+                  onClick={() => handleFriendAction(activeFriend.id, 'block')}
+                  className="text-xs font-medium text-orange-500 hover:text-orange-600 transition-colors px-2 py-1 border border-orange-200 hover:bg-orange-50 rounded"
+                  title="Block this user"
+                >
+                  Block
+                </button>
+                <button 
+                  onClick={() => handleFriendAction(activeFriend.id, 'delete')}
+                  className="text-xs font-medium text-red-500 hover:text-red-600 transition-colors px-2 py-1 border border-red-200 hover:bg-red-50 rounded"
+                  title="Delete this friend"
+                >
+                  Delete
+                </button>
               </div>
             </div>
 

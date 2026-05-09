@@ -337,14 +337,14 @@ app.post('/api/friends/request', protect, async (req, res) => {
   }
 });
 
-// 取得好友列表 (僅限 accepted)
+// 取得好友列表 (包含 accepted 和 blocked，前端會決定如何隱藏 blocked)
 app.get('/api/friends', protect, async (req, res) => {
   try {
     const userId = req.user.userId;
 
     const friendships = await Friendship.find({
       $or: [{ requester: userId }, { recipient: userId }],
-      status: 'accepted'
+      status: { $in: ['accepted', 'blocked'] }
     }).populate('requester recipient', 'username identityPublicKey dhPublicKey');
 
     // 整理成對前端友善的格式
@@ -356,7 +356,9 @@ app.get('/api/friends', protect, async (req, res) => {
         username: friend.username,
         identityPublicKey: friend.identityPublicKey,
         dhPublicKey: friend.dhPublicKey,
-        status: 'offline' // 這裡可以之後接 WebSocket
+        status: 'offline', // 這裡可以之後接 WebSocket
+        friendshipStatus: f.status,
+        blockedBy: f.blockedBy ? f.blockedBy.toString() : null
       };
     });
 
